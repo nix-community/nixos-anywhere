@@ -67,7 +67,7 @@ mkdir -p "$tempDir"
 declare -A diskEncryptionKeys=()
 declare -A extraFilesOwnership=()
 declare -a nixCopyOptions=()
-declare -a sshArgs=("-o" "UserKnownHostsFile=/dev/null" "-o" "StrictHostKeyChecking=no")
+declare -a sshArgs=("-o" "UserKnownHostsFile=$tempDir/ssh-known-hosts" "-o" "StrictHostKeyChecking=accept-new")
 
 breakpoint() {
   (
