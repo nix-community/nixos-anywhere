@@ -654,6 +654,9 @@ checkBuildLocally() {
 }
 
 generateHardwareConfig() {
+  # Write to a temporary file first, so the file is only created on success
+  tmpOut="$tempDir/$(basename "$hardwareConfigPath").tmp"
+
   mkdir -p "$(dirname "$hardwareConfigPath")"
   case "$hardwareConfigBackend" in
   nixos-facter)
@@ -666,30 +669,31 @@ generateHardwareConfig() {
       # We can use the following Bash-ism described at: https://www.gnu.org/savannah-checkouts/gnu/bash/manual/bash.html#Shell-Parameter-Expansion-1
       # For more information: https://unix.stackexchange.com/questions/379181/escape-a-variable-for-use-as-content-of-another-script
       runSshNoTty -o ConnectTimeout=10 \
-        nix shell "${nixOptions[@]@Q}" nixpkgs#nixos-facter -c ${maybeSudo} nixos-facter >"$hardwareConfigPath"
+        nix shell "${nixOptions[@]@Q}" nixpkgs#nixos-facter -c ${maybeSudo} nixos-facter >"$tmpOut"
     else
       step "Generating facter.json using nixos-facter"
-      runSshNoTty -o ConnectTimeout=10 ${maybeSudo} nixos-facter >"$hardwareConfigPath"
+      runSshNoTty -o ConnectTimeout=10 ${maybeSudo} nixos-facter >"$tmpOut"
     fi
     ;;
   nixos-generate-config)
     step "Generating hardware-configuration.nix using nixos-generate-config"
-    runSshNoTty -o ConnectTimeout=10 nixos-generate-config --show-hardware-config --no-filesystems >"$hardwareConfigPath"
+    runSshNoTty -o ConnectTimeout=10 nixos-generate-config --show-hardware-config --no-filesystems >"$tmpOut"
     ;;
   *)
     abort "Unknown hardware config backend: $hardwareConfigBackend"
     ;;
   esac
 
+  cat "$tmpOut" > "$hardwareConfigPath" # cat: symlink support
+
   # to make sure nix knows about the new file
   if command -v git >/dev/null; then
     # handle relative paths
     hardwareConfigPath="$(realpath "$hardwareConfigPath")"
-    pushd "$(dirname "$hardwareConfigPath")"
-    if git rev-parse --is-inside-work-tree >/dev/null; then
-      git add --intent-to-add --force -- "$hardwareConfigPath"
+    dir="$(dirname "$hardwareConfigPath")"
+    if git -C "$dir" rev-parse --is-inside-work-tree >/dev/null; then
+      git -C "$dir" add --intent-to-add --force -- "$hardwareConfigPath"
     fi
-    popd
   fi
 }
 
