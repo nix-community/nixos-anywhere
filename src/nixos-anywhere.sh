@@ -67,7 +67,7 @@ mkdir -p "$tempDir"
 declare -A diskEncryptionKeys=()
 declare -A extraFilesOwnership=()
 declare -a nixCopyOptions=()
-declare -a sshArgs=("-o" "UserKnownHostsFile=$tempDir/ssh-known-hosts" "-o" "StrictHostKeyChecking=accept-new")
+declare -a sshArgs=()
 
 breakpoint() {
   (
@@ -988,6 +988,12 @@ main() {
 
   # Bootstrap SSH access
   {
+    # Set default options after CLI arg parsing, so `--ssh-option` can take priority over these
+    sshArgs+=(
+      "-o" "UserKnownHostsFile=$tempDir/ssh-known-hosts"
+      "-o" "StrictHostKeyChecking=accept-new"
+    )
+
     # Generate a temporary SSH keypair if none was provided
     if [[ -z ${sshIdentityFile} ]]; then
       sshIdentityFile="$tempDir/ssh-key"
