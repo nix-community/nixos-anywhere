@@ -32,7 +32,7 @@ phases[reboot]=1
 
 hardwareConfigBackend=none
 hardwareConfigPath=
-sshPrivateKeyFile=
+sshIdentityFile=
 if [ -t 0 ]; then # stdin is a tty, we allow interactive input to ssh i.e. passwords
   sshTtyParam="-t"
 else
@@ -67,7 +67,7 @@ mkdir -p "$tempDir"
 declare -A diskEncryptionKeys=()
 declare -A extraFilesOwnership=()
 declare -a nixCopyOptions=()
-declare -a sshArgs=("-o" "IdentitiesOnly=yes" "-i" "$tempDir/nixos-anywhere" "-o" "UserKnownHostsFile=/dev/null" "-o" "StrictHostKeyChecking=no")
+declare -a sshArgs=("-o" "UserKnownHostsFile=/dev/null" "-o" "StrictHostKeyChecking=no")
 
 breakpoint() {
   (
@@ -130,7 +130,7 @@ Options:
 * --target-host <ssh-host>
   set the SSH target host to deploy onto.
 * -i <identity_file>
-  selects which SSH private key file to use.
+  selects which SSH key to use.
 * -p, --ssh-port <ssh_port>
   set the ssh port to connect with
 * --ssh-option <ssh_option>
@@ -230,7 +230,7 @@ parseArgs() {
       shift
       ;;
     -i)
-      sshPrivateKeyFile=$2
+      sshIdentityFile="$2"
       shift
       ;;
     -p | --ssh-port)
@@ -540,12 +540,10 @@ uploadSshKey() {
     echo "Warning: Could not create $HOME/.ssh, using temporary directory: $sshCopyHome"
   fi
 
-  if [[ -n ${sshPrivateKeyFile} ]]; then
-    cp "$sshPrivateKeyFile" "$tempDir/nixos-anywhere"
-    ssh-keygen -y -f "$tempDir/nixos-anywhere" >"$tempDir/nixos-anywhere.pub"
-  else
-    # we generate a temporary ssh keypair that we can use during nixos-anywhere
-    ssh-keygen -t mldsa44-ed25519 -f "$tempDir"/nixos-anywhere -P "" -C "nixos-anywhere" >/dev/null
+  declare -a sshCopyIdArgs=()
+  if [[ "$sshIdentityFile" =~ \.pub$ ]]; then
+    # Don't require the private key
+    sshCopyIdArgs+=(-f)
   fi
 
   step Uploading install SSH keys
@@ -553,15 +551,13 @@ uploadSshKey() {
     if [[ ${envPassword} == y ]]; then
       HOME="$sshCopyHome" sshpass -e \
         ssh-copy-id \
+        "${sshCopyIdArgs[@]}" \
         -o ConnectTimeout=10 \
         "${sshArgs[@]}" \
         "$sshConnection"
     else
-      # To override `IdentitiesOnly=yes` set in `sshArgs` we need to set
-      # `IdentitiesOnly=no` first as the first time an SSH option is
-      # specified on the command line takes precedence
       HOME="$sshCopyHome" ssh-copy-id \
-        -o IdentitiesOnly=no \
+        "${sshCopyIdArgs[@]}" \
         -o ConnectTimeout=10 \
         "${sshArgs[@]}" \
         "$sshConnection"
@@ -986,7 +982,21 @@ main() {
     sshConnection="root@${sshHost}"
   fi
 
-  uploadSshKey
+  # Bootstrap SSH access
+  {
+    # Generate a temporary SSH keypair if none was provided
+    if [[ -z ${sshIdentityFile} ]]; then
+      sshIdentityFile="$tempDir/ssh-key"
+      ssh-keygen -t mldsa44-ed25519 -f "$sshIdentityFile" -P "" -C "$tempDir/nixos-anywhere" >/dev/null
+    fi
+
+    sshArgs+=(-i "$sshIdentityFile")
+
+    uploadSshKey
+
+    # From now on, all SSH calls use the identity we just uploaded
+    sshArgs+=(-o IdentitiesOnly=yes)
+  }
 
   importFacts
 
