@@ -32,7 +32,7 @@ phases[reboot]=1
 
 hardwareConfigBackend=none
 hardwareConfigPath=
-sshPrivateKeyFile=
+sshIdentityFile=
 if [ -t 0 ]; then # stdin is a tty, we allow interactive input to ssh i.e. passwords
   sshTtyParam="-t"
 else
@@ -67,7 +67,7 @@ mkdir -p "$tempDir"
 declare -A diskEncryptionKeys=()
 declare -A extraFilesOwnership=()
 declare -a nixCopyOptions=()
-declare -a sshArgs=("-o" "IdentitiesOnly=yes" "-i" "$tempDir/nixos-anywhere" "-o" "UserKnownHostsFile=/dev/null" "-o" "StrictHostKeyChecking=no")
+declare -a sshArgs=()
 
 breakpoint() {
   (
@@ -130,7 +130,7 @@ Options:
 * --target-host <ssh-host>
   set the SSH target host to deploy onto.
 * -i <identity_file>
-  selects which SSH private key file to use.
+  selects which SSH key to use.
 * -p, --ssh-port <ssh_port>
   set the ssh port to connect with
 * --ssh-option <ssh_option>
@@ -230,7 +230,7 @@ parseArgs() {
       shift
       ;;
     -i)
-      sshPrivateKeyFile=$2
+      sshIdentityFile="$2"
       shift
       ;;
     -p | --ssh-port)
@@ -473,7 +473,7 @@ runSshNoTty() {
   ssh "${sshArgs[@]}" "$sshConnection" "$@"
 }
 runSshTimeout() {
-  timeout 10 ssh "${sshArgs[@]}" "$sshConnection" "$@"
+  timeout 10 ssh "$sshTtyParam" "${sshArgs[@]}" "$sshConnection" "$@"
 }
 runSsh() {
   (
@@ -540,12 +540,10 @@ uploadSshKey() {
     echo "Warning: Could not create $HOME/.ssh, using temporary directory: $sshCopyHome"
   fi
 
-  if [[ -n ${sshPrivateKeyFile} ]]; then
-    cp "$sshPrivateKeyFile" "$tempDir/nixos-anywhere"
-    ssh-keygen -y -f "$tempDir/nixos-anywhere" >"$tempDir/nixos-anywhere.pub"
-  else
-    # we generate a temporary ssh keypair that we can use during nixos-anywhere
-    ssh-keygen -t ed25519 -f "$tempDir"/nixos-anywhere -P "" -C "nixos-anywhere" >/dev/null
+  declare -a sshCopyIdArgs=()
+  if [[ "$sshIdentityFile" =~ \.pub$ ]]; then
+    # Don't require the private key
+    sshCopyIdArgs+=(-f)
   fi
 
   step Uploading install SSH keys
@@ -553,15 +551,13 @@ uploadSshKey() {
     if [[ ${envPassword} == y ]]; then
       HOME="$sshCopyHome" sshpass -e \
         ssh-copy-id \
+        "${sshCopyIdArgs[@]}" \
         -o ConnectTimeout=10 \
         "${sshArgs[@]}" \
         "$sshConnection"
     else
-      # To override `IdentitiesOnly=yes` set in `sshArgs` we need to set
-      # `IdentitiesOnly=no` first as the first time an SSH option is
-      # specified on the command line takes precedence
       HOME="$sshCopyHome" ssh-copy-id \
-        -o IdentitiesOnly=no \
+        "${sshCopyIdArgs[@]}" \
         -o ConnectTimeout=10 \
         "${sshArgs[@]}" \
         "$sshConnection"
@@ -658,6 +654,9 @@ checkBuildLocally() {
 }
 
 generateHardwareConfig() {
+  # Write to a temporary file first, so the file is only created on success
+  tmpOut="$tempDir/$(basename "$hardwareConfigPath").tmp"
+
   mkdir -p "$(dirname "$hardwareConfigPath")"
   case "$hardwareConfigBackend" in
   nixos-facter)
@@ -670,30 +669,31 @@ generateHardwareConfig() {
       # We can use the following Bash-ism described at: https://www.gnu.org/savannah-checkouts/gnu/bash/manual/bash.html#Shell-Parameter-Expansion-1
       # For more information: https://unix.stackexchange.com/questions/379181/escape-a-variable-for-use-as-content-of-another-script
       runSshNoTty -o ConnectTimeout=10 \
-        nix shell "${nixOptions[@]@Q}" nixpkgs#nixos-facter -c ${maybeSudo} nixos-facter >"$hardwareConfigPath"
+        nix shell "${nixOptions[@]@Q}" nixpkgs#nixos-facter -c ${maybeSudo} nixos-facter >"$tmpOut"
     else
       step "Generating facter.json using nixos-facter"
-      runSshNoTty -o ConnectTimeout=10 ${maybeSudo} nixos-facter >"$hardwareConfigPath"
+      runSshNoTty -o ConnectTimeout=10 ${maybeSudo} nixos-facter >"$tmpOut"
     fi
     ;;
   nixos-generate-config)
     step "Generating hardware-configuration.nix using nixos-generate-config"
-    runSshNoTty -o ConnectTimeout=10 nixos-generate-config --show-hardware-config --no-filesystems >"$hardwareConfigPath"
+    runSshNoTty -o ConnectTimeout=10 nixos-generate-config --show-hardware-config --no-filesystems >"$tmpOut"
     ;;
   *)
     abort "Unknown hardware config backend: $hardwareConfigBackend"
     ;;
   esac
 
+  cat "$tmpOut" > "$hardwareConfigPath" # cat: symlink support
+
   # to make sure nix knows about the new file
   if command -v git >/dev/null; then
     # handle relative paths
     hardwareConfigPath="$(realpath "$hardwareConfigPath")"
-    pushd "$(dirname "$hardwareConfigPath")"
-    if git rev-parse --is-inside-work-tree >/dev/null; then
-      git add --intent-to-add --force -- "$hardwareConfigPath"
+    dir="$(dirname "$hardwareConfigPath")"
+    if git -C "$dir" rev-parse --is-inside-work-tree >/dev/null; then
+      git -C "$dir" add --intent-to-add --force -- "$hardwareConfigPath"
     fi
-    popd
   fi
 }
 
@@ -844,7 +844,7 @@ runDisko() {
   local diskoScript=$1
   for path in "${!diskEncryptionKeys[@]}"; do
     step "Uploading ${diskEncryptionKeys[$path]} to $path"
-    runSsh "umask 077; mkdir -p \"$(dirname "$path")\"; cat > $path" <"${diskEncryptionKeys[$path]}"
+    runSsh -T "umask 077; mkdir -p \"$(dirname "$path")\"; cat > $path" <"${diskEncryptionKeys[$path]}"
   done
   if [[ -n ${diskoScript} ]]; then
     nixCopy --no-check-sigs --to "ssh-ng://$sshConnection?$sshStoreSettings" "$diskoScript"
@@ -986,7 +986,27 @@ main() {
     sshConnection="root@${sshHost}"
   fi
 
-  uploadSshKey
+  # Bootstrap SSH access
+  {
+    # Set default options after CLI arg parsing, so `--ssh-option` can take priority over these
+    sshArgs+=(
+      "-o" "UserKnownHostsFile=$tempDir/ssh-known-hosts"
+      "-o" "StrictHostKeyChecking=accept-new"
+    )
+
+    # Generate a temporary SSH keypair if none was provided
+    if [[ -z ${sshIdentityFile} ]]; then
+      sshIdentityFile="$tempDir/ssh-key"
+      ssh-keygen -t mldsa44-ed25519 -f "$sshIdentityFile" -P "" -C "$tempDir/nixos-anywhere" >/dev/null
+    fi
+
+    sshArgs+=(-i "$sshIdentityFile")
+
+    uploadSshKey
+
+    # From now on, all SSH calls use the identity we just uploaded
+    sshArgs+=(-o IdentitiesOnly=yes)
+  }
 
   importFacts
 
