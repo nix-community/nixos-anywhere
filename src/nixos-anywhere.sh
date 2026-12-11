@@ -467,13 +467,8 @@ parseArgs() {
 }
 
 # ssh wrapper
-runSshNoTty() {
-  # shellcheck disable=SC2029
-  # We want to expand "$@" to get the command to run over SSH
-  ssh "${sshArgs[@]}" "$sshConnection" "$@"
-}
 runSshTimeout() {
-  timeout 10 ssh "${sshArgs[@]}" "$sshConnection" "$@"
+  timeout 10 ssh "$sshTtyParam" "${sshArgs[@]}" "$sshConnection" "$@"
 }
 runSsh() {
   (
@@ -668,16 +663,16 @@ generateHardwareConfig() {
       # `--extra-experimental-features "nix-command flakes"`.
       # We can use the following Bash-ism described at: https://www.gnu.org/savannah-checkouts/gnu/bash/manual/bash.html#Shell-Parameter-Expansion-1
       # For more information: https://unix.stackexchange.com/questions/379181/escape-a-variable-for-use-as-content-of-another-script
-      runSshNoTty -o ConnectTimeout=10 \
+      runSsh -T -o ConnectTimeout=10 \
         nix shell "${nixOptions[@]@Q}" nixpkgs#nixos-facter -c ${maybeSudo} nixos-facter >"$tmpOut"
     else
       step "Generating facter.json using nixos-facter"
-      runSshNoTty -o ConnectTimeout=10 ${maybeSudo} nixos-facter >"$tmpOut"
+      runSsh -T -o ConnectTimeout=10 ${maybeSudo} nixos-facter >"$tmpOut"
     fi
     ;;
   nixos-generate-config)
     step "Generating hardware-configuration.nix using nixos-generate-config"
-    runSshNoTty -o ConnectTimeout=10 nixos-generate-config --show-hardware-config --no-filesystems >"$tmpOut"
+    runSsh -T -o ConnectTimeout=10 nixos-generate-config --show-hardware-config --no-filesystems >"$tmpOut"
     ;;
   *)
     abort "Unknown hardware config backend: $hardwareConfigBackend"
@@ -825,7 +820,7 @@ EOF
   done
 
   # wait for machine to become unreachable.
-  while runSshTimeout -- exit 0; do sleep 1; done
+  while runSshTimeout -T -- exit 0; do sleep 1; done
 
   # After kexec we explicitly set the user to root@
   sshConnection="root@${sshHost}"
@@ -844,7 +839,7 @@ runDisko() {
   local diskoScript=$1
   for path in "${!diskEncryptionKeys[@]}"; do
     step "Uploading ${diskEncryptionKeys[$path]} to $path"
-    runSsh "umask 077; mkdir -p \"$(dirname "$path")\"; cat > $path" <"${diskEncryptionKeys[$path]}"
+    runSsh -T "umask 077; mkdir -p \"$(dirname "$path")\"; cat > $path" <"${diskEncryptionKeys[$path]}"
   done
   if [[ -n ${diskoScript} ]]; then
     nixCopy --no-check-sigs --to "ssh-ng://$sshConnection?$sshStoreSettings" "$diskoScript"
@@ -931,7 +926,7 @@ nixosReboot() {
 SSH
 
   step Waiting for the machine to become unreachable due to reboot
-  while runSshTimeout -- exit 0; do sleep 1; done
+  while runSshTimeout -T -- exit 0; do sleep 1; done
 }
 
 main() {
@@ -1041,7 +1036,7 @@ main() {
   # Before we do not have a valid hardware configuration we don't know the machine system
   if [[ ${buildOn} == "auto" ]]; then
     local remoteSystem
-    remoteSystem=$(runSshNoTty -o ConnectTimeout=10 nix --extra-experimental-features nix-command config show system)
+    remoteSystem=$(runSsh -T -o ConnectTimeout=10 nix --extra-experimental-features nix-command config show system)
     checkBuildLocally "${remoteSystem}"
     # if we cannot figure it out at this point, we will build on the remote host
     if [[ ${buildOn} == "auto" ]]; then
