@@ -473,7 +473,7 @@ runSshNoTty() {
   ssh "${sshArgs[@]}" "$sshConnection" "$@"
 }
 runSshTimeout() {
-  timeout 10 ssh "${sshArgs[@]}" "$sshConnection" "$@"
+  timeout 10 ssh "$sshTtyParam" "${sshArgs[@]}" "$sshConnection" "$@"
 }
 runSsh() {
   (
@@ -844,7 +844,7 @@ runDisko() {
   local diskoScript=$1
   for path in "${!diskEncryptionKeys[@]}"; do
     step "Uploading ${diskEncryptionKeys[$path]} to $path"
-    runSsh "umask 077; mkdir -p \"$(dirname "$path")\"; cat > $path" <"${diskEncryptionKeys[$path]}"
+    runSsh -T "umask 077; mkdir -p \"$(dirname "$path")\"; cat > $path" <"${diskEncryptionKeys[$path]}"
   done
   if [[ -n ${diskoScript} ]]; then
     nixCopy --no-check-sigs --to "ssh-ng://$sshConnection?$sshStoreSettings" "$diskoScript"
