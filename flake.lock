@@ -51,11 +51,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796465503,
-        "narHash": "sha256-WSmefUX5G0reNyshUfVGeeL0JEcfzz7ZH9dGRHiSBuk=",
+        "lastModified": 1796898891,
+        "narHash": "sha256-+3R/dcKvOxcIG5/i14WzNcYpFzpGf+DBfeZVMrcwpSQ=",
         "owner": "nix-community",
         "repo": "nixos-images",
-        "rev": "ed9810b6974495c29fe70647f48d967f61466dd7",
+        "rev": "08e4eca31161dd0b3006f2106f71b86af88c2d9e",
         "type": "github"
       },
       "original": {
